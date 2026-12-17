@@ -6,7 +6,6 @@ import { verifyAccountGateCookieValue } from "./lib/account-gate-cookie";
 import { isSelfHostedModeEnabled } from "./lib/self-hosting";
 
 const PUBLIC_ROUTE_PREFIXES = [
-  "/rescue.html/",
   "/verify",
   "/api/auth/",
   "/api/verify/",

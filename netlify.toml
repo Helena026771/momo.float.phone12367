@@ -83,12 +83,3 @@
   for = "/default-wallpaper.webp"
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
-
-# TEMPORARY: open the data-rescue page instead of the app so the home-screen
-# icon (which has its own storage container on iOS) can export its IndexedDB.
-# Delete this block after exporting the backup.
-[[redirects]]
-  from = "/"
-  to = "/rescue.html"
-  status = 302
-  force = true
