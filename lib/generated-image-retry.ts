@@ -1,6 +1,9 @@
+import { markImageCall } from "./image-call-log";
+import { loadMomentsConfig } from "./moments-storage";
 import { saveChatImageToIndexedDB } from "./chat-asset-storage";
 import { syncChatGeneratedImagePromptText, updateChatMessage, type ChatMessage } from "./chat-storage";
 import { generatedImageFilename, generateImageFromConfiguredApi } from "./image-generation-service";
+import { generateMomentPhoto, isMomentEmptyScene } from "./moment-photo-generation";
 import { updateMomentPost } from "./moments-storage";
 import type { MomentPost } from "./moments-types";
 
@@ -146,20 +149,19 @@ export async function retryMomentGeneratedPhoto(
     nextDescription?: string,
     useReferenceImage?: boolean,
     useUserReferenceImage?: boolean,
+    noPeople?: boolean,
 ): Promise<MomentPost> {
     const description = (nextDescription ?? post.photoDescription)?.trim();
     if (!description) throw new Error("缺少图片描述，无法重新生成");
 
-    const effectiveUseReference = useReferenceImage !== undefined
-        ? useReferenceImage
-        : (post.photoUseReferenceImage === true);
-    const effectiveUseUserReference = useUserReferenceImage !== undefined
-        ? useUserReferenceImage
-        : (post.photoUseUserReferenceImage === true);
+    const emptyScene = loadMomentsConfig().imageMode !== "legacy" && ((noPeople ?? post.photoNoPeople ?? false) || isMomentEmptyScene(description));
+    const effectiveUseReference = !emptyScene && (useReferenceImage ?? post.photoUseReferenceImage === true);
+    const effectiveUseUserReference = !emptyScene && (useUserReferenceImage ?? post.photoUseUserReferenceImage === true);
 
     // 同聊天：重试先置 pending 并广播，卡片立刻显示"图片生成中…"；成功/失败都会再写状态。
     updateMomentPost(post.id, {
         photoDescription: description,
+        photoNoPeople: emptyScene,
         photoUseReferenceImage: effectiveUseReference,
         photoUseUserReferenceImage: effectiveUseUserReference,
         photoGenerationStatus: "pending",
@@ -168,16 +170,15 @@ export async function retryMomentGeneratedPhoto(
     dispatchMomentsUpdated();
 
     try {
-        const generated = await generateImageFromConfiguredApi({
-            description,
+        const generated = await generateMomentPhoto(description, {
             characterId: post.authorType === "character" ? post.authorId : undefined,
-            appId: "moments",
-            useReferenceImage: effectiveUseReference,
-            includeUserReferenceImage: effectiveUseUserReference ? undefined : false,
+            identityId: post.userIdentityId,
+            characterReference: effectiveUseReference, userReference: effectiveUseUserReference, noPeople: emptyScene, priority: true,
         });
         if (!generated) throw new Error("生图配置未启用或不完整");
 
         const assetId = await saveChatImageToIndexedDB(generated.blob);
+        markImageCall(generated.requestId, { stage: "saved" });
         const updated = updateMomentPost(post.id, {
             photoUrl: `asset://${assetId}`,
             photoDescription: description,
@@ -185,6 +186,7 @@ export async function retryMomentGeneratedPhoto(
             photoUseUserReferenceImage: effectiveUseUserReference,
             photoGenerationStatus: "generated",
             photoGenerationPrompt: generated.prompt,
+            photoGenerationUsedReference: generated.usedReferenceImage,
             photoGenerationError: undefined,
         });
         if (!updated) throw new Error("原朋友圈不存在，无法替换图片");
